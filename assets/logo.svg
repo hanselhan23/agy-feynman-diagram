@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <!-- Rounded badge background for high contrast on both light and dark UI themes -->
+  <rect x="10" y="10" width="108" height="108" rx="22" fill="#141923" stroke="#3B475C" stroke-width="2.5"/>
+  <!-- Left fermion lines (s-channel incoming) -->
+  <g stroke="#E6EDF3" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <line x1="25" y1="34" x2="49" y2="64"/>
+    <line x1="25" y1="94" x2="49" y2="64"/>
+    <!-- Right fermion lines (outgoing) -->
+    <line x1="79" y1="64" x2="103" y2="34"/>
+    <line x1="79" y1="64" x2="103" y2="94"/>
+    <!-- Central photon wavy propagator -->
+    <path d="M 49 64 Q 52.75 55 56.5 64 T 64 64 T 71.5 64 T 79 64" stroke="#63B3ED" stroke-width="3.4"/>
+  </g>
+  <!-- Midpoint fermion arrows -->
+  <g fill="#E6EDF3">
+    <!-- Top-left incoming arrow -->
+    <polygon points="40,52.8 32.5,50.8 38.2,45.2"/>
+    <!-- Bottom-left anti-fermion arrow (pointing backward) -->
+    <polygon points="34,82.8 41.5,80.8 35.8,75.2"/>
+    <!-- Top-right outgoing arrow -->
+    <polygon points="94,45.2 86.5,47.2 92.2,52.8"/>
+    <!-- Bottom-right anti-fermion arrow (pointing inward) -->
+    <polygon points="88,75.2 95.5,77.2 89.8,82.8"/>
+  </g>
+  <!-- Vertices -->
+  <circle cx="49" cy="64" r="4.2" fill="#E6EDF3"/>
+  <circle cx="79" cy="64" r="4.2" fill="#E6EDF3"/>
+</svg>

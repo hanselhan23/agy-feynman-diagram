@@ -1,0 +1,17 @@
+# LaTeX build artifacts
+*.aux
+*.log
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.dvi
+*.out
+*.toc
+*.nav
+*.snm
+
+# Python / OS noise
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db

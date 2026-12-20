@@ -1,0 +1,131 @@
+% !TeX program = lualatex
+% Editable publication-grade Feynman diagram (APS/PRD/JHEP monochrome + Dark Mode)
+% Toggle dark mode manually by switching \feyndarkfalse <-> \feyndarktrue below,
+% or compile with render_feynman.py --theme paper|dark|both without editing this file.
+\documentclass[tikz,border=8pt]{standalone}
+
+\usepackage{amsmath,amssymb}
+\usepackage{xcolor}
+\usepackage[compat=1.1.0]{tikz-feynman}
+\usetikzlibrary{patterns,arrows.meta,calc,positioning}
+
+% ==================== THEME SWITCH ====================
+\newif\iffeyndark
+\ifdefined\FEYNDARK
+  \feyndarktrue
+\else
+  \feyndarkfalse % <--- Set \feyndarktrue for dark mode standalone editing
+\fi
+
+\newif\iffeyntransparent
+\ifdefined\FEYNTRANSPARENT
+  \feyntransparenttrue
+\else
+  \feyntransparentfalse
+\fi
+
+\iffeyndark
+  \definecolor{feynfg}{HTML}{E6EDF3}
+  \definecolor{feynbg}{HTML}{0D1117}
+  \definecolor{feynblobfill}{HTML}{21262D}
+  \definecolor{feynmuted}{HTML}{9EA7B3}
+  \iffeyntransparent\else
+    \pagecolor{feynbg}
+  \fi
+\else
+  \definecolor{feynfg}{HTML}{000000}
+  \definecolor{feynbg}{HTML}{FFFFFF}
+  \definecolor{feynblobfill}{HTML}{EBEBEB}
+  \definecolor{feynmuted}{HTML}{333333}
+\fi
+
+% ==================== PUBLICATION STYLES ====================
+\tikzset{
+  every picture/.append style={color=feynfg, line width=0.8pt},
+  % Crisp publication stroke weight
+  feyn edge/.style={line width=0.8pt, draw=feynfg},
+  % Overpass halo for non-planar crossing lines (auto light/dark)
+  feyn overpass/.style={preaction={draw=feynbg, line width=3.4pt}},
+  % Double line for nucleons / hadrons / nuclei (auto light/dark inner gap)
+  feyn double/.style={double=feynbg, double distance=1.6pt, line width=0.75pt, draw=feynfg},
+  % Mass insertion cross (x) without enclosing circle (Majorana / chirality flip)
+  masscross/.style={
+    inner sep=0pt,
+    minimum size=7pt,
+    path picture={
+      \draw[line width=0.95pt, draw=feynfg, line cap=round]
+        (path picture bounding box.south west) -- (path picture bounding box.north east)
+        (path picture bounding box.north west) -- (path picture bounding box.south east);
+    }
+  },
+  % Clean shaded effective vertex blob (alternative to hatched blob)
+  shaded blob/.style={
+    shape=circle,
+    draw=feynfg,
+    line width=0.85pt,
+    fill=feynblobfill,
+    minimum size=18pt,
+    inner sep=1pt
+  },
+  % Single-key styles for TikZ-Feynman momentum/.store in macros
+  feyn momentum arrow/.style={draw=feynmuted, line width=0.55pt},
+  feyn momentum label/.style={text=feynmuted},
+}
+
+\tikzfeynmanset{
+  every dot={/tikz/fill=feynfg, /tikz/draw=feynfg, /tikz/minimum size=3.6pt},
+  every square dot={/tikz/fill=feynfg, /tikz/draw=feynfg, /tikz/minimum size=4.2pt},
+  every empty dot={/tikz/fill=feynbg, /tikz/draw=feynfg, /tikz/line width=0.8pt, /tikz/minimum size=4.4pt},
+  every crossed dot={/tikz/fill=feynbg, /tikz/draw=feynfg, /tikz/line width=0.8pt, /tikz/minimum size=7pt},
+  every blob={
+    /tikz/draw=feynfg,
+    /tikz/line width=0.85pt,
+    /tikz/preaction={fill=feynblobfill},
+    /tikz/pattern=north east lines,
+    /tikz/pattern color=feynfg!45,
+    /tikz/minimum size=18pt
+  },
+  momentum/arrow style={feyn momentum arrow},
+  momentum/label style={feyn momentum label},
+}
+
+\begin{document}
+\color{feynfg}
+% === DIAGRAM BODY START (copy directly into \begin{figure}...\end{figure}) ===
+\begin{tikzpicture}
+  \begin{feynman}
+    % Upper quark line (d -> u)
+    \vertex (d1) at (-2.8,  2.1) {$d\,(n)$};
+    \vertex[dot] (q1) at (-0.6,  2.1) {};
+    \vertex (u1) at ( 2.6,  2.1) {$u\,(p)$};
+
+    % Lower quark line (d -> u)
+    \vertex (d2) at (-2.8, -2.1) {$d\,(n)$};
+    \vertex[dot] (q2) at (-0.6, -2.1) {};
+    \vertex (u2) at ( 2.6, -2.1) {$u\,(p)$};
+
+    % Weak vertices & Majorana mass insertion midpoint
+    \vertex[dot]       (w1) at ( 0.4,  0.95) {};
+    \vertex[masscross] (m)  at ( 0.4,  0.00) {};
+    \vertex[dot]       (w2) at ( 0.4, -0.95) {};
+
+    % Outgoing electrons (symmetric angles)
+    \vertex (e1) at ( 2.6,  1.25) {$e^-$};
+    \vertex (e2) at ( 2.6, -1.25) {$e^-$};
+
+    \diagram* {
+      (d1) -- [fermion] (q1) -- [fermion] (u1),
+      (d2) -- [fermion] (q2) -- [fermion] (u2),
+      (q1) -- [boson, edge label'={$W^-$}] (w1),
+      (q2) -- [boson, edge label={$W^-$}] (w2),
+      % Opposing Majorana arrows meeting at the mass insertion cross (x)
+      (m) -- [fermion, edge label={$\nu_M$}] (w1),
+      (m) -- [fermion] (w2),
+      (w1) -- [fermion] (e1),
+      (w2) -- [fermion] (e2),
+    };
+  \end{feynman}
+  \node[right=5pt of m] {$m_{\beta\beta}$};
+\end{tikzpicture}
+% === DIAGRAM BODY END ===
+\end{document}

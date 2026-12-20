@@ -1,0 +1,18 @@
+{
+  "name": "feynman-diagram",
+  "displayName": "Feynman Diagram (TeX)",
+  "version": "1.0.0",
+  "description": "Publication-grade, editable Feynman diagrams compiled via TikZ-Feynman (LuaLaTeX) with strict geometry, standard particle line styles, and light/dark monochrome themes.",
+  "author": {
+    "name": "hanselhan23",
+    "url": "https://github.com/hanselhan23"
+  },
+  "homepage": "https://github.com/hanselhan23/agy-feynman-diagram",
+  "repository": "https://github.com/hanselhan23/agy-feynman-diagram",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "画一张 e+e- -> mu+mu- 的树图费曼图（论文黑白版+深色模式）",
+    "画一张 0νββ 轻马约拉纳中微子交换机制的费曼图，标注质量插入和螺旋度箭头",
+    "画一张 QCD 夸克-胶子顶点单圈修正图，导出可编辑 .tex、PDF、SVG 和 PNG"
+  ]
+}
