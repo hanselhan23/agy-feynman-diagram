@@ -1,17 +1,14 @@
 #!/usr/bin/env python3
 """
 Compile editable TikZ-Feynman diagrams into publication-grade PDF, SVG, and PNG
-with APS/PRD/JHEP monochrome ('paper') and Dark Mode ('dark') themes.
-
-Cross-platform auto-discovery for TeX Live, MacTeX, MiKTeX, TinyTeX, Poppler,
-Ghostscript, ImageMagick, and PyMuPDF on Windows, macOS, and Linux.
+with automatic OS light/dark theme detection (Windows, macOS, Linux).
 
 Usage examples:
   python render_feynman.py --doctor
-  python render_feynman.py diagram.tex --theme both
-  python render_feynman.py diagram.tex --theme paper --out-dir ./figs
-  python render_feynman.py snippet.tex --emit-standalone --theme both --dpi 300
-  python render_feynman.py diagram.tex --theme dark --bg transparent
+  python render_feynman.py diagram.tex --chat
+  python render_feynman.py diagram.tex --theme auto
+  python render_feynman.py diagram.tex --theme both --out-dir ./figs
+  python render_feynman.py snippet.tex --emit-standalone --chat
 """
 
 from __future__ import annotations
@@ -32,6 +29,79 @@ from pathlib import Path
 SCRIPT_DIR = Path(__file__).resolve().parent
 SKILL_DIR = SCRIPT_DIR.parent
 TEMPLATE_PATH = SKILL_DIR / "templates" / "standalone_wrapper.tex"
+
+
+def detect_system_theme() -> tuple[str, str]:
+    """Detect current OS light/dark theme. Returns ('paper'|'dark', reason)."""
+    env_override = os.environ.get("FEYNMAN_THEME", "").strip().lower()
+    if env_override in ("paper", "light"):
+        return "paper", f"env FEYNMAN_THEME={env_override}"
+    if env_override == "dark":
+        return "dark", "env FEYNMAN_THEME=dark"
+
+    system = platform.system()
+
+    if system == "Windows":
+        try:
+            import winreg
+
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            ) as key:
+                val, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
+                if int(val) == 0:
+                    return "dark", "Windows AppsUseLightTheme=0"
+                return "paper", f"Windows AppsUseLightTheme={val}"
+        except Exception as exc:
+            return "paper", f"Windows registry fallback ({exc})"
+
+    if system == "Darwin":
+        try:
+            proc = subprocess.run(
+                ["defaults", "read", "-g", "AppleInterfaceStyle"],
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+            if proc.returncode == 0 and "dark" in (proc.stdout or "").lower():
+                return "dark", "macOS AppleInterfaceStyle=Dark"
+            return "paper", "macOS light appearance"
+        except Exception as exc:
+            return "paper", f"macOS fallback ({exc})"
+
+    # Linux / BSD
+    if shutil.which("gsettings"):
+        try:
+            proc = subprocess.run(
+                ["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"],
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+            if proc.returncode == 0 and "dark" in (proc.stdout or "").lower():
+                return "dark", "GNOME color-scheme=prefer-dark"
+            proc2 = subprocess.run(
+                ["gsettings", "get", "org.gnome.desktop.interface", "gtk-theme"],
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+            if proc2.returncode == 0 and "dark" in (proc2.stdout or "").lower():
+                return "dark", f"GNOME gtk-theme={proc2.stdout.strip()}"
+        except Exception:
+            pass
+
+    kdeglobals = Path.home() / ".config" / "kdeglobals"
+    if kdeglobals.is_file():
+        try:
+            txt = kdeglobals.read_text(encoding="utf-8", errors="ignore")
+            if re.search(r"^(ColorScheme|LookAndFeelPackage)=.*dark", txt, re.IGNORECASE | re.MULTILINE):
+                return "dark", "KDE kdeglobals dark scheme"
+        except Exception:
+            pass
+
+    return "paper", "default fallback"
 
 
 def _year_sort_key(path_str: str) -> tuple[int, str]:
@@ -61,15 +131,12 @@ def candidate_tool_dirs(extra_tex_bin: str | None = None) -> list[Path]:
         except OSError:
             pass
 
-    # 1. Explicit overrides (CLI flag & environment variables)
     add_dir(extra_tex_bin)
     for env_key in ("FEYNMAN_TEX_BIN", "TEXLIVE_BIN", "TEXBIN", "LUALATEX"):
         add_dir(os.environ.get(env_key))
 
-    # 2. OS-specific standard installation roots
     system = platform.system()
     if system == "Windows":
-        # Scan existing drive letters for TeX Live (newest year first)
         tl_matches: list[str] = []
         for letter in string.ascii_uppercase:
             drive = f"{letter}:\\"
@@ -87,7 +154,6 @@ def candidate_tool_dirs(extra_tex_bin: str | None = None) -> list[Path]:
         for m in sorted(tl_matches, key=_year_sort_key):
             add_dir(m)
 
-        # MiKTeX & TinyTeX
         local_app = os.environ.get("LOCALAPPDATA", "")
         app_data = os.environ.get("APPDATA", "")
         for p in (
@@ -99,7 +165,6 @@ def candidate_tool_dirs(extra_tex_bin: str | None = None) -> list[Path]:
         ):
             add_dir(p)
 
-        # Poppler / Ghostscript / ImageMagick common Windows installs
         for pattern in (
             r"C:\Program Files\gs\gs*\bin",
             r"C:\Program Files (x86)\gs\gs*\bin",
@@ -120,7 +185,7 @@ def candidate_tool_dirs(extra_tex_bin: str | None = None) -> list[Path]:
         add_dir("/usr/local/bin")
         add_dir("/opt/local/bin")
 
-    else:  # Linux / BSD
+    else:
         tl_matches = glob.glob("/usr/local/texlive/*/bin/*") + glob.glob("/opt/texlive/*/bin/*")
         for m in sorted(tl_matches, key=_year_sort_key):
             add_dir(m)
@@ -133,15 +198,10 @@ def candidate_tool_dirs(extra_tex_bin: str | None = None) -> list[Path]:
 
 
 def find_executable(name: str, extra_dirs: list[Path]) -> str | None:
-    """Locate an executable via PATH first, then OS-specific discovery directories."""
-    # Check explicit extra_dirs first if caller passed --tex-bin / env override
     ext_candidates = [f"{name}.exe", f"{name}.bat", f"{name}.cmd", name] if os.name == "nt" else [name]
-
-    # Prefer PATH first unless user explicitly set FEYNMAN_TEX_BIN / --tex-bin
     found = shutil.which(name)
     if found:
         return found
-
     for d in extra_dirs:
         for exe in ext_candidates:
             candidate = d / exe
@@ -153,7 +213,6 @@ def find_executable(name: str, extra_dirs: list[Path]) -> str | None:
 def resolve_toolchain(engine: str = "lualatex", extra_tex_bin: str | None = None) -> dict[str, str | None]:
     extra_dirs = candidate_tool_dirs(extra_tex_bin=extra_tex_bin)
 
-    # If --tex-bin or FEYNMAN_TEX_BIN is explicitly provided, search it BEFORE PATH
     if extra_tex_bin or os.environ.get("FEYNMAN_TEX_BIN"):
         priority_dir = Path(extra_tex_bin or os.environ["FEYNMAN_TEX_BIN"]).expanduser()
         if priority_dir.is_file():
@@ -169,7 +228,6 @@ def resolve_toolchain(engine: str = "lualatex", extra_tex_bin: str | None = None
         return find_executable(tool, extra_dirs)
 
     engine_path = locate(engine)
-    # If engine was discovered outside PATH, prepend its bin dir so sibling TeX tools are found too
     if engine_path:
         eng_dir = str(Path(engine_path).parent)
         if eng_dir not in search_path:
@@ -181,7 +239,7 @@ def resolve_toolchain(engine: str = "lualatex", extra_tex_bin: str | None = None
             return hit
         return find_executable(tool, extra_dirs)
 
-    tools: dict[str, str | None] = {
+    return {
         "engine": engine_path,
         "lualatex": locate_after("lualatex"),
         "pdflatex": locate_after("pdflatex"),
@@ -193,7 +251,6 @@ def resolve_toolchain(engine: str = "lualatex", extra_tex_bin: str | None = None
         "gs": locate_after("gswin64c") or locate_after("gswin32c") or locate_after("gs"),
         "magick": locate_after("magick"),
     }
-    return tools
 
 
 def build_subprocess_env(tools: dict[str, str | None]) -> dict[str, str]:
@@ -281,8 +338,6 @@ def export_png(
     env: dict[str, str],
     cwd: Path,
 ) -> tuple[bool, str]:
-    """Export PDF -> PNG using best available backend."""
-    # 1. pdftoppm (Poppler / TeX Live Windows)
     if tools.get("pdftoppm"):
         prefix = png_out.with_suffix("")
         proc = run_cmd(
@@ -293,7 +348,6 @@ def export_png(
         if proc.returncode == 0 and png_out.exists():
             return True, "pdftoppm"
 
-    # 2. pdftocairo
     if tools.get("pdftocairo"):
         prefix = png_out.with_suffix("")
         proc = run_cmd(
@@ -304,7 +358,6 @@ def export_png(
         if proc.returncode == 0 and png_out.exists():
             return True, "pdftocairo"
 
-    # 3. Ghostscript (bundled with MacTeX & many Linux installs)
     if tools.get("gs"):
         proc = run_cmd(
             [
@@ -325,7 +378,6 @@ def export_png(
         if proc.returncode == 0 and png_out.exists():
             return True, "ghostscript"
 
-    # 4. ImageMagick
     if tools.get("magick"):
         proc = run_cmd(
             [tools["magick"], "-density", str(dpi), str(pdf_path), "-quality", "100", str(png_out)],
@@ -335,7 +387,6 @@ def export_png(
         if proc.returncode == 0 and png_out.exists():
             return True, "magick"
 
-    # 5. PyMuPDF (fitz)
     if has_pymupdf():
         try:
             import fitz
@@ -364,8 +415,6 @@ def export_svg(
     env: dict[str, str],
     cwd: Path,
 ) -> tuple[bool, str]:
-    """Export vector SVG using best available backend."""
-    # 1. dvisvgm --pdf (fast, exact LuaLaTeX PDF rendering)
     if tools.get("dvisvgm"):
         proc = run_cmd(
             [tools["dvisvgm"], "--pdf", "--no-fonts", "--exact-bbox", "-o", str(svg_out), str(pdf_path)],
@@ -375,7 +424,6 @@ def export_svg(
         if proc.returncode == 0 and svg_out.exists() and svg_out.stat().st_size > 100:
             return True, "dvisvgm --pdf"
 
-        # 2. Fallback: compile to DVI via LuaLaTeX --output-format=dvi then dvisvgm
         dvi_job = f"{job}_dvi"
         dvi_proc = run_cmd(
             [
@@ -399,13 +447,11 @@ def export_svg(
             if proc2.returncode == 0 and svg_out.exists() and svg_out.stat().st_size > 100:
                 return True, "dvisvgm (dvi)"
 
-    # 3. pdf2svg
     if tools.get("pdf2svg"):
         proc = run_cmd([tools["pdf2svg"], str(pdf_path), str(svg_out)], cwd, env)
         if proc.returncode == 0 and svg_out.exists() and svg_out.stat().st_size > 100:
             return True, "pdf2svg"
 
-    # 4. pdftocairo -svg
     if tools.get("pdftocairo"):
         proc = run_cmd([tools["pdftocairo"], "-svg", str(pdf_path), str(svg_out)], cwd, env)
         if proc.returncode == 0 and svg_out.exists() and svg_out.stat().st_size > 100:
@@ -417,6 +463,7 @@ def export_svg(
 def run_doctor(engine: str, extra_tex_bin: str | None, as_json: bool) -> int:
     tools = resolve_toolchain(engine=engine, extra_tex_bin=extra_tex_bin)
     env = build_subprocess_env(tools)
+    sys_theme, sys_theme_reason = detect_system_theme()
 
     packages: dict[str, str | None] = {}
     sandbox_blocked = False
@@ -463,6 +510,8 @@ def run_doctor(engine: str, extra_tex_bin: str | None, as_json: bool) -> int:
 
     report = {
         "os": platform.system(),
+        "system_theme": sys_theme,
+        "system_theme_source": sys_theme_reason,
         "ready": ready,
         "sandbox_blocked": sandbox_blocked,
         "requested_engine": engine,
@@ -478,6 +527,7 @@ def run_doctor(engine: str, extra_tex_bin: str | None, as_json: bool) -> int:
         return 0 if ready else 1
 
     print(f"OS              : {report['os']}")
+    print(f"System theme    : {sys_theme} ({sys_theme_reason})")
     print(f"Engine ({engine}) : {tools.get('engine') or 'NOT FOUND'}")
     print(f"kpsewhich       : {tools.get('kpsewhich') or 'NOT FOUND'}")
     print(f"PNG backend     : {png_backend or 'NOT FOUND'} ({tools.get(png_backend or '') or ('pymupdf' if png_backend == 'pymupdf' else 'n/a')})")
@@ -489,7 +539,7 @@ def run_doctor(engine: str, extra_tex_bin: str | None, as_json: bool) -> int:
     if sandbox_blocked:
         print(
             "\nNOTE: TeX Live was discovered on disk, but the terminal sandbox blocked reading texmf.cnf.\n"
-            "      Rerun outside the sandbox (BypassSandbox: true)."
+            "      Rerun outside the sandbox."
         )
         return 1
 
@@ -497,7 +547,7 @@ def run_doctor(engine: str, extra_tex_bin: str | None, as_json: bool) -> int:
         print(
             "\nMISSING TeX ENGINE: Could not find lualatex automatically.\n"
             "  - Windows: install TeX Live (https://tug.org/texlive/) or MiKTeX, or pass --tex-bin <path>\n"
-            "  - macOS  : brew install --cask mactex-no-gui (or BasicTeX + tlmgr install tikz-feynman standalone)\n"
+            "  - macOS  : brew install --cask mactex-no-gui\n"
             "  - Linux  : sudo apt install texlive-luatex texlive-pictures texlive-latex-extra poppler-utils"
         )
         return 1
@@ -517,6 +567,7 @@ def build_variant(
     out_dir: Path,
     base_name: str,
     theme: str,
+    use_theme_suffix: bool,
     engine_bin: str,
     tools: dict[str, str | None],
     env: dict[str, str],
@@ -527,7 +578,7 @@ def build_variant(
     keep_aux: bool,
 ) -> dict:
     assert theme in ("paper", "dark")
-    suffix = "" if theme == "paper" else "_dark"
+    suffix = "_dark" if (use_theme_suffix and theme == "dark") else ""
     job = f"{base_name}{suffix}"
     result: dict = {"theme": theme, "job": job, "files": {}, "backends": {}, "warnings": []}
 
@@ -548,7 +599,6 @@ def build_variant(
         header_lines.append(f'\\input{{"{src_posix}"}}')
         driver_tex.write_text("\n".join(header_lines) + "\n", encoding="utf-8")
 
-        # 1. Compile PDF via LuaLaTeX / pdfLaTeX
         tex_cmd = [
             engine_bin,
             "-interaction=nonstopmode",
@@ -568,7 +618,7 @@ def build_variant(
             if "Permission denied" in combined and "texmf.cnf" in combined:
                 raise RuntimeError(
                     "TeX Live configuration file is blocked by the sandbox (texmf.cnf: Permission denied). "
-                    "Rerun this command outside the sandbox (BypassSandbox: true)."
+                    "Rerun this command outside the sandbox."
                 )
             err_excerpt = extract_latex_errors(log_tmp)
             raise RuntimeError(
@@ -581,7 +631,6 @@ def build_variant(
         shutil.copy2(pdf_tmp, out_pdf)
         result["files"]["pdf"] = str(out_pdf)
 
-        # 2. Export PNG
         if want_png:
             png_tmp = tmp_dir / f"{job}.png"
             ok, info = export_png(pdf_tmp, png_tmp, dpi, tools, env, tmp_dir)
@@ -593,7 +642,6 @@ def build_variant(
             else:
                 result["warnings"].append(info)
 
-        # 3. Export SVG
         if want_svg:
             svg_tmp = tmp_dir / f"{job}.svg"
             ok, info = export_svg(pdf_tmp, driver_tex, job, svg_tmp, engine_bin, tools, env, tmp_dir)
@@ -610,18 +658,23 @@ def build_variant(
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Render editable TikZ-Feynman diagrams to PDF, SVG, and PNG (paper + dark themes)."
+        description="Render editable TikZ-Feynman diagrams with automatic OS light/dark detection."
     )
     parser.add_argument("input_tex", nargs="?", help="Path to standalone .tex or tikzpicture snippet .tex")
-    parser.add_argument("--doctor", action="store_true", help="Auto-discover TeX/PNG/SVG toolchain and exit")
+    parser.add_argument("--doctor", action="store_true", help="Auto-discover TeX/PNG/SVG toolchain and OS theme")
+    parser.add_argument(
+        "--chat",
+        action="store_true",
+        help="Fast minimal mode for in-chat drop-in diagrams (implies --theme auto --no-svg --quiet)",
+    )
     parser.add_argument("--tex-bin", help="Explicit path to TeX binary directory (or lualatex executable)")
     parser.add_argument("--out-dir", help="Output directory (defaults to input file directory)")
     parser.add_argument("--name", help="Output base filename (defaults to input stem)")
     parser.add_argument(
         "--theme",
-        choices=["paper", "dark", "both"],
-        default="both",
-        help="Color theme to render (default: both)",
+        choices=["auto", "paper", "dark", "both"],
+        default="auto",
+        help="Color theme: auto (match OS light/dark), paper, dark, or both (default: auto)",
     )
     parser.add_argument(
         "--bg",
@@ -645,12 +698,17 @@ def main() -> int:
     parser.add_argument("--no-svg", action="store_true", help="Skip SVG export")
     parser.add_argument("--no-png", action="store_true", help="Skip PNG export")
     parser.add_argument("--keep-aux", action="store_true", help="Keep LaTeX .log file in out-dir")
+    parser.add_argument("--quiet", action="store_true", help="Print minimal output paths only (saves context tokens)")
     parser.add_argument("--json", action="store_true", help="Print machine-readable JSON summary")
 
     args = parser.parse_args()
 
     if args.doctor:
         return run_doctor(engine=args.engine, extra_tex_bin=args.tex_bin, as_json=args.json)
+
+    if args.chat:
+        args.no_svg = True
+        args.quiet = True
 
     if not args.input_tex:
         parser.error("input_tex is required unless --doctor is specified.")
@@ -695,10 +753,27 @@ def main() -> int:
             compile_source = temp_standalone
             saved_tex = input_path
 
-    themes = ["paper", "dark"] if args.theme == "both" else [args.theme]
+    theme_reason = ""
+    if args.theme == "auto":
+        resolved_theme, theme_reason = detect_system_theme()
+        themes = [resolved_theme]
+        use_suffix = False
+    elif args.theme == "both":
+        themes = ["paper", "dark"]
+        use_suffix = True
+    elif args.theme == "dark":
+        themes = ["dark"]
+        use_suffix = True
+    else:
+        themes = ["paper"]
+        use_suffix = False
+
     summary = {
         "source_tex": str(saved_tex),
         "engine": engine_bin,
+        "requested_theme": args.theme,
+        "resolved_themes": themes,
+        "theme_source": theme_reason or f"explicit --theme {args.theme}",
         "dpi": args.dpi,
         "variants": [],
     }
@@ -710,6 +785,7 @@ def main() -> int:
                 out_dir=out_dir,
                 base_name=base_name,
                 theme=theme,
+                use_theme_suffix=use_suffix,
                 engine_bin=engine_bin,
                 tools=tools,
                 env=env,
@@ -729,8 +805,16 @@ def main() -> int:
 
     if args.json:
         print(json.dumps(summary, indent=2, ensure_ascii=False))
+    elif args.quiet:
+        for v in summary["variants"]:
+            if "png" in v["files"]:
+                print(f"PNG ({v['theme']}): {v['files']['png']}")
+            elif "pdf" in v["files"]:
+                print(f"PDF ({v['theme']}): {v['files']['pdf']}")
+        print(f"TEX: {summary['source_tex']}")
     else:
         print(f"Engine     : {summary['engine']}")
+        print(f"Theme      : {', '.join(themes)} ({summary['theme_source']})")
         print(f"Source TeX : {summary['source_tex']}")
         for v in summary["variants"]:
             print(f"\n[{v['theme']}]")

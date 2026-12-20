@@ -31,10 +31,10 @@ One single human-editable `.tex` source automatically compiles to **APS / PRD / 
 
 ## Features / 核心特性
 
-- **Zero ASCII / Plain-Text Substitutes**: Ships a lightweight global rule (`rules/AGENTS.md`) so whenever an explanation, physics derivation, note, or manuscript needs a Feynman diagram, the agent compiles real publication-grade TeX instead of ASCII art.
+- **Zero ASCII / Plain-Text Substitutes & Silent Drop-In Chat Mode**: Ships a lightweight global rule (`rules/AGENTS.md`) so whenever an explanation, physics derivation, note, or manuscript needs a Feynman diagram, the agent compiles real publication-grade TeX and drops the rendered figure directly in place without extra boilerplate or wasted tokens.
 - **Strict Explicit-Coordinate Geometry**: Enforces explicit coordinates & symmetric angles (`30°/45°/60°`) rather than unpredictable spring auto-layouts, guaranteeing crisp slanted legs, uniform photon/W/Z sine waves, and uncrushed gluon coils.
 - **Complete Physics Vocabulary**: Built-in support for `fermion`, `anti fermion`, `majorana`, `photon` / `boson` / `charged boson`, `gluon`, `scalar` / `charged scalar`, `ghost`, double hadron/nucleon lines (`feyn double`), solid/open/square vertices, sharp Majorana mass-insertion crosses (`masscross` `×`), counterterms (`crossed dot` `⊗`), effective-operator blobs (`blob` / `shaded blob`), non-planar line bridges (`feyn overpass`), and subtle momentum arrows.
-- **Single-Source Paper + Dark Mode**: Flip `\feyndarkfalse` ↔ `\feyndarktrue` in the `.tex` file, or pass `--theme paper|dark|both` (and optional `--bg transparent` for dark slides) to `render_feynman.py` without touching the source.
+- **Automatic OS Light/Dark Mode (`--theme auto` / `--chat`)**: Automatically detects the current OS appearance (Windows `AppsUseLightTheme`, macOS `AppleInterfaceStyle`, Linux `gsettings`/KDE; overridable via `FEYNMAN_THEME`) and renders the matching monochrome theme from a single `.tex` source, or pass `--theme paper|dark|both` (and `--bg transparent` for dark slides).
 - **Cross-Platform Auto-Discovery (`Windows` / `macOS` / `Linux`)**: Automatically locates `lualatex`, `kpsewhich`, PNG exporters (`pdftoppm` → `pdftocairo` → `gs` → `magick` → `PyMuPDF`), and SVG exporters (`dvisvgm --pdf` → `lualatex --output-format=dvi` + `dvisvgm` → `pdf2svg` → `pdftocairo`) even when TeX Live / MacTeX / MiKTeX / TinyTeX is **not** on `PATH`.
 - **Mandatory Visual Self-Check**: The skill instructs the agent to inspect rendered 300 DPI PNGs for label collisions, arrow directions, wave/coil quality, and dark-mode contrast before delivering.
 
@@ -87,8 +87,11 @@ python ~/.gemini/config/plugins/feynman-diagram/skills/feynman-diagram/scripts/r
 You can also run the bundled compiler script standalone outside Antigravity:
 
 ```bash
-# Check auto-discovered TeX, PNG, and SVG backends
+# Check auto-discovered TeX, PNG, SVG backends and OS light/dark theme
 python skills/feynman-diagram/scripts/render_feynman.py --doctor
+
+# Fast in-chat drop-in mode (auto-matches current OS light/dark mode, minimal output)
+python skills/feynman-diagram/scripts/render_feynman.py examples/0nubb_majorana.tex --chat
 
 # Compile editable .tex to both paper & dark themes (.pdf, .svg, 300 DPI .png)
 python skills/feynman-diagram/scripts/render_feynman.py examples/0nubb_majorana.tex --theme both
