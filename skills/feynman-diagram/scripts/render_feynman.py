@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-Compile editable TikZ-Feynman diagrams into publication-grade PDF, SVG, and PNG
+Compile editable TikZ-Feynman diagrams into publication-grade SVG, PDF, and PNG
 with automatic OS light/dark theme detection (Windows, macOS, Linux).
 
 Usage examples:
   python render_feynman.py --doctor
   python render_feynman.py diagram.tex --chat
-  python render_feynman.py diagram.tex --theme auto
+  python render_feynman.py diagram.tex --svg-only --bg transparent
   python render_feynman.py diagram.tex --theme both --out-dir ./figs
   python render_feynman.py snippet.tex --emit-standalone --chat
 """
@@ -70,7 +70,6 @@ def detect_system_theme() -> tuple[str, str]:
         except Exception as exc:
             return "paper", f"macOS fallback ({exc})"
 
-    # Linux / BSD
     if shutil.which("gsettings"):
         try:
             proc = subprocess.run(
@@ -105,14 +104,12 @@ def detect_system_theme() -> tuple[str, str]:
 
 
 def _year_sort_key(path_str: str) -> tuple[int, str]:
-    """Sort TeX distribution paths with newest year first."""
     years = re.findall(r"(20\d{2})", path_str)
     year = max((int(y) for y in years), default=0)
     return (-year, path_str)
 
 
 def candidate_tool_dirs(extra_tex_bin: str | None = None) -> list[Path]:
-    """Return ordered list of directories likely containing TeX / PDF / SVG binaries."""
     dirs: list[Path] = []
     seen: set[str] = set()
 
@@ -405,7 +402,61 @@ def export_png(
     return False, "No PNG backend found (install poppler/pdftoppm, ghostscript, imagemagick, or pymupdf)."
 
 
-def export_svg(
+def compile_dvi_to_svg(
+    driver_tex: Path,
+    job: str,
+    svg_out: Path,
+    engine_bin: str,
+    tools: dict[str, str | None],
+    env: dict[str, str],
+    cwd: Path,
+    keep_aux: bool,
+    out_dir: Path,
+) -> tuple[bool, str, str]:
+    """Single-pass fast SVG path: lualatex --output-format=dvi -> dvisvgm."""
+    if not tools.get("dvisvgm"):
+        return False, "", "dvisvgm not found"
+
+    dvi_job = f"{job}_dvi"
+    dvi_proc = run_cmd(
+        [
+            engine_bin,
+            "--output-format=dvi",
+            "-interaction=nonstopmode",
+            "-halt-on-error",
+            f"-jobname={dvi_job}",
+            str(driver_tex.name),
+        ],
+        cwd,
+        env,
+    )
+    dvi_path = cwd / f"{dvi_job}.dvi"
+    log_path = cwd / f"{dvi_job}.log"
+    if keep_aux and log_path.exists():
+        shutil.copy2(log_path, out_dir / f"{job}.log")
+
+    combined = (dvi_proc.stdout or "") + "\n" + (dvi_proc.stderr or "")
+    if "Permission denied" in combined and "texmf.cnf" in combined:
+        raise RuntimeError(
+            "TeX Live configuration file is blocked by the sandbox (texmf.cnf: Permission denied). "
+            "Rerun this command outside the sandbox."
+        )
+
+    if dvi_proc.returncode != 0 or not dvi_path.exists():
+        return False, "", extract_latex_errors(log_path)
+
+    svg_proc = run_cmd(
+        [tools["dvisvgm"], "--no-fonts", "--exact-bbox", "-o", str(svg_out), str(dvi_path)],
+        cwd,
+        env,
+    )
+    if svg_proc.returncode == 0 and svg_out.exists() and svg_out.stat().st_size > 100:
+        return True, "dvisvgm (dvi)", ""
+
+    return False, "", (svg_proc.stderr or svg_proc.stdout or "").strip()
+
+
+def export_svg_from_pdf(
     pdf_path: Path,
     driver_tex: Path,
     job: str,
@@ -504,6 +555,7 @@ def run_doctor(engine: str, extra_tex_bin: str | None, as_json: bool) -> int:
 
     ready = bool(
         tools.get("engine")
+        and svg_backend
         and not sandbox_blocked
         and all(v is not None and v != "SANDBOX_BLOCKED" for v in packages.values())
     )
@@ -530,8 +582,8 @@ def run_doctor(engine: str, extra_tex_bin: str | None, as_json: bool) -> int:
     print(f"System theme    : {sys_theme} ({sys_theme_reason})")
     print(f"Engine ({engine}) : {tools.get('engine') or 'NOT FOUND'}")
     print(f"kpsewhich       : {tools.get('kpsewhich') or 'NOT FOUND'}")
-    print(f"PNG backend     : {png_backend or 'NOT FOUND'} ({tools.get(png_backend or '') or ('pymupdf' if png_backend == 'pymupdf' else 'n/a')})")
     print(f"SVG backend     : {svg_backend or 'NOT FOUND'} ({tools.get(svg_backend or '') or 'n/a'})")
+    print(f"PNG backend     : {png_backend or 'NOT FOUND'} ({tools.get(png_backend or '') or ('pymupdf' if png_backend == 'pymupdf' else 'n/a')})")
     print("LaTeX packages  :")
     for pkg, val in packages.items():
         print(f"  {pkg:18s}: {val or 'NOT FOUND'}")
@@ -573,6 +625,7 @@ def build_variant(
     env: dict[str, str],
     dpi: int,
     bg_mode: str,
+    want_pdf: bool,
     want_svg: bool,
     want_png: bool,
     keep_aux: bool,
@@ -599,6 +652,29 @@ def build_variant(
         header_lines.append(f'\\input{{"{src_posix}"}}')
         driver_tex.write_text("\n".join(header_lines) + "\n", encoding="utf-8")
 
+        # Fast single-pass SVG-only path (no PDF or PNG written to disk)
+        if want_svg and not want_pdf and not want_png:
+            svg_tmp = tmp_dir / f"{job}.svg"
+            ok, backend, err_msg = compile_dvi_to_svg(
+                driver_tex=driver_tex,
+                job=job,
+                svg_out=svg_tmp,
+                engine_bin=engine_bin,
+                tools=tools,
+                env=env,
+                cwd=tmp_dir,
+                keep_aux=keep_aux,
+                out_dir=out_dir,
+            )
+            if ok:
+                out_svg = out_dir / f"{job}.svg"
+                shutil.copy2(svg_tmp, out_svg)
+                result["files"]["svg"] = str(out_svg)
+                result["backends"]["svg"] = backend
+                return result
+            # Fallback to PDF -> SVG inside temp dir (still does NOT emit .pdf to out_dir)
+
+        # Standard PDF compilation path
         tex_cmd = [
             engine_bin,
             "-interaction=nonstopmode",
@@ -627,9 +703,10 @@ def build_variant(
                 f"stdout tail:\n{combined[-1200:]}"
             )
 
-        out_pdf = out_dir / f"{job}.pdf"
-        shutil.copy2(pdf_tmp, out_pdf)
-        result["files"]["pdf"] = str(out_pdf)
+        if want_pdf:
+            out_pdf = out_dir / f"{job}.pdf"
+            shutil.copy2(pdf_tmp, out_pdf)
+            result["files"]["pdf"] = str(out_pdf)
 
         if want_png:
             png_tmp = tmp_dir / f"{job}.png"
@@ -644,13 +721,15 @@ def build_variant(
 
         if want_svg:
             svg_tmp = tmp_dir / f"{job}.svg"
-            ok, info = export_svg(pdf_tmp, driver_tex, job, svg_tmp, engine_bin, tools, env, tmp_dir)
+            ok, info = export_svg_from_pdf(pdf_tmp, driver_tex, job, svg_tmp, engine_bin, tools, env, tmp_dir)
             if ok:
                 out_svg = out_dir / f"{job}.svg"
                 shutil.copy2(svg_tmp, out_svg)
                 result["files"]["svg"] = str(out_svg)
                 result["backends"]["svg"] = info
             else:
+                if not want_pdf and not want_png:
+                    raise RuntimeError(f"SVG export failed: {info}")
                 result["warnings"].append(info)
 
     return result
@@ -661,11 +740,16 @@ def main() -> int:
         description="Render editable TikZ-Feynman diagrams with automatic OS light/dark detection."
     )
     parser.add_argument("input_tex", nargs="?", help="Path to standalone .tex or tikzpicture snippet .tex")
-    parser.add_argument("--doctor", action="store_true", help="Auto-discover TeX/PNG/SVG toolchain and OS theme")
+    parser.add_argument("--doctor", action="store_true", help="Auto-discover TeX/SVG/PNG toolchain and OS theme")
     parser.add_argument(
         "--chat",
         action="store_true",
-        help="Fast minimal mode for in-chat drop-in diagrams (implies --theme auto --no-svg --quiet)",
+        help="Fast pure-SVG drop-in mode for chat (implies --theme auto --svg-only --bg transparent --quiet)",
+    )
+    parser.add_argument(
+        "--svg-only",
+        action="store_true",
+        help="Emit ONLY .svg vector output (single-pass DVI->SVG, no .pdf or .png written to out-dir)",
     )
     parser.add_argument("--tex-bin", help="Explicit path to TeX binary directory (or lualatex executable)")
     parser.add_argument("--out-dir", help="Output directory (defaults to input file directory)")
@@ -680,7 +764,7 @@ def main() -> int:
         "--bg",
         choices=["auto", "solid", "transparent"],
         default="auto",
-        help="Background behavior: auto (paper=transparent PDF/white PNG, dark=solid #0D1117), or transparent",
+        help="Background behavior: auto (paper=transparent, dark=solid #0D1117), or transparent",
     )
     parser.add_argument(
         "--engine",
@@ -695,6 +779,7 @@ def main() -> int:
         help="If input is a body snippet, also save the wrapped standalone .tex to out-dir",
     )
     parser.add_argument("--cjk", action="store_true", help="Include ctex package when wrapping a snippet")
+    parser.add_argument("--no-pdf", action="store_true", help="Skip saving .pdf to out-dir")
     parser.add_argument("--no-svg", action="store_true", help="Skip SVG export")
     parser.add_argument("--no-png", action="store_true", help="Skip PNG export")
     parser.add_argument("--keep-aux", action="store_true", help="Keep LaTeX .log file in out-dir")
@@ -707,8 +792,15 @@ def main() -> int:
         return run_doctor(engine=args.engine, extra_tex_bin=args.tex_bin, as_json=args.json)
 
     if args.chat:
-        args.no_svg = True
+        args.svg_only = True
+        if args.bg == "auto":
+            args.bg = "transparent"
         args.quiet = True
+
+    if args.svg_only:
+        args.no_pdf = True
+        args.no_png = True
+        args.no_svg = False
 
     if not args.input_tex:
         parser.error("input_tex is required unless --doctor is specified.")
@@ -774,6 +866,7 @@ def main() -> int:
         "requested_theme": args.theme,
         "resolved_themes": themes,
         "theme_source": theme_reason or f"explicit --theme {args.theme}",
+        "bg": args.bg,
         "dpi": args.dpi,
         "variants": [],
     }
@@ -791,6 +884,7 @@ def main() -> int:
                 env=env,
                 dpi=args.dpi,
                 bg_mode=args.bg,
+                want_pdf=not args.no_pdf,
                 want_svg=not args.no_svg,
                 want_png=not args.no_png,
                 keep_aux=args.keep_aux,
@@ -807,10 +901,10 @@ def main() -> int:
         print(json.dumps(summary, indent=2, ensure_ascii=False))
     elif args.quiet:
         for v in summary["variants"]:
-            if "png" in v["files"]:
-                print(f"PNG ({v['theme']}): {v['files']['png']}")
-            elif "pdf" in v["files"]:
-                print(f"PDF ({v['theme']}): {v['files']['pdf']}")
+            for fmt in ("svg", "png", "pdf"):
+                if fmt in v["files"]:
+                    print(f"{fmt.upper()} ({v['theme']}): {v['files'][fmt]}")
+                    break
         print(f"TEX: {summary['source_tex']}")
     else:
         print(f"Engine     : {summary['engine']}")
