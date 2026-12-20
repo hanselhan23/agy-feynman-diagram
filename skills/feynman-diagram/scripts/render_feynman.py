@@ -327,6 +327,35 @@ def run_cmd(cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> sub
     )
 
 
+def pad_svg_canvas(svg_path: Path, min_width_pt: float) -> None:
+    """Horizontally center SVG content inside a transparent canvas of at least min_width_pt."""
+    if min_width_pt <= 0 or not svg_path.exists():
+        return
+    txt = svg_path.read_text(encoding="utf-8")
+    m = re.search(
+        r"viewBox=(['\"])([-\d.eE]+)\s+([-\d.eE]+)\s+([-\d.eE]+)\s+([-\d.eE]+)\1",
+        txt,
+    )
+    if not m:
+        return
+    q = m.group(1)
+    vx, vy, vw, vh = map(float, m.groups()[1:])
+    if vw >= min_width_pt:
+        return
+    pad_x = (min_width_pt - vw) / 2.0
+    new_vx = vx - pad_x
+    new_vw = min_width_pt
+    txt = re.sub(r"width=(['\"])[^'\"]+\1", f"width={q}{new_vw:.3f}pt{q}", txt, count=1)
+    txt = re.sub(r"height=(['\"])[^'\"]+\1", f"height={q}{vh:.3f}pt{q}", txt, count=1)
+    txt = re.sub(
+        r"viewBox=(['\"])[^'\"]+\1",
+        f"viewBox={q}{new_vx:.4f} {vy:.4f} {new_vw:.4f} {vh:.4f}{q}",
+        txt,
+        count=1,
+    )
+    svg_path.write_text(txt, encoding="utf-8")
+
+
 def export_png(
     pdf_path: Path,
     png_out: Path,
@@ -625,6 +654,7 @@ def build_variant(
     env: dict[str, str],
     dpi: int,
     bg_mode: str,
+    canvas_width_pt: float,
     want_pdf: bool,
     want_svg: bool,
     want_png: bool,
@@ -669,6 +699,7 @@ def build_variant(
             if ok:
                 out_svg = out_dir / f"{job}.svg"
                 shutil.copy2(svg_tmp, out_svg)
+                pad_svg_canvas(out_svg, canvas_width_pt)
                 result["files"]["svg"] = str(out_svg)
                 result["backends"]["svg"] = backend
                 return result
@@ -725,6 +756,7 @@ def build_variant(
             if ok:
                 out_svg = out_dir / f"{job}.svg"
                 shutil.copy2(svg_tmp, out_svg)
+                pad_svg_canvas(out_svg, canvas_width_pt)
                 result["files"]["svg"] = str(out_svg)
                 result["backends"]["svg"] = info
             else:
@@ -744,12 +776,18 @@ def main() -> int:
     parser.add_argument(
         "--chat",
         action="store_true",
-        help="Fast pure-SVG drop-in mode for chat (implies --theme auto --svg-only --bg transparent --quiet)",
+        help="Fast pure-SVG drop-in mode for chat (implies --theme auto --svg-only --bg transparent --canvas-width 380 --quiet)",
     )
     parser.add_argument(
         "--svg-only",
         action="store_true",
         help="Emit ONLY .svg vector output (single-pass DVI->SVG, no .pdf or .png written to out-dir)",
+    )
+    parser.add_argument(
+        "--canvas-width",
+        type=float,
+        default=None,
+        help="Minimum centered SVG canvas width in pt (default: 380 in --chat mode, 0 tight-crop otherwise)",
     )
     parser.add_argument("--tex-bin", help="Explicit path to TeX binary directory (or lualatex executable)")
     parser.add_argument("--out-dir", help="Output directory (defaults to input file directory)")
@@ -795,7 +833,15 @@ def main() -> int:
         args.svg_only = True
         if args.bg == "auto":
             args.bg = "transparent"
+        if args.canvas_width is None:
+            env_w = os.environ.get("FEYNMAN_CHAT_WIDTH", "").strip()
+            try:
+                args.canvas_width = float(env_w) if env_w else 380.0
+            except ValueError:
+                args.canvas_width = 380.0
         args.quiet = True
+
+    canvas_width_pt = float(args.canvas_width) if args.canvas_width is not None else 0.0
 
     if args.svg_only:
         args.no_pdf = True
@@ -884,6 +930,7 @@ def main() -> int:
                 env=env,
                 dpi=args.dpi,
                 bg_mode=args.bg,
+                canvas_width_pt=canvas_width_pt,
                 want_pdf=not args.no_pdf,
                 want_svg=not args.no_svg,
                 want_png=not args.no_png,

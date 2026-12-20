@@ -47,7 +47,7 @@ Run [scripts/render_feynman.py](./scripts/render_feynman.py) (auto-discovers `lu
   ```bash
   python "<skill_dir>/scripts/render_feynman.py" "<path/to/diagram.tex>" --chat --emit-standalone
   ```
-  `--chat` implies `--theme auto --svg-only --bg transparent --quiet`: detects OS light/dark mode (`Windows AppsUseLightTheme`, `macOS AppleInterfaceStyle`, `Linux gsettings/KDE`, overridable via `FEYNMAN_THEME`), runs single-pass `lualatex --output-format=dvi` + `dvisvgm`, writes **only** `<name>.svg` (plus `.tex`), and prints 2 minimal lines.
+  `--chat` implies `--theme auto --svg-only --bg transparent --canvas-width 380 --quiet`: detects OS light/dark mode (`Windows AppsUseLightTheme`, `macOS AppleInterfaceStyle`, `Linux gsettings/KDE`, overridable via `FEYNMAN_THEME`), runs single-pass `lualatex --output-format=dvi` + `dvisvgm`, horizontally centers the diagram inside a comfortable `380pt` transparent canvas (overridable via `--canvas-width` or `FEYNMAN_CHAT_WIDTH`), writes **only** `<name>.svg` (plus `.tex`), and prints 2 minimal lines.
 
 - **Explicit manuscript / multi-format export mode** (only when the user asks for `.pdf`, `.png`, both themes, or solid dark cards):
   ```bash

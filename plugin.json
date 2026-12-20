@@ -1,7 +1,7 @@
 {
   "name": "feynman-diagram",
   "displayName": "Feynman Diagram (TeX)",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Publication-grade, editable Feynman diagrams via TikZ-Feynman (LuaLaTeX) with OS light/dark auto-detection and transparent pure-SVG drop-in chat rendering.",
   "author": {
     "name": "hanselhan23",

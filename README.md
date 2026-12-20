@@ -90,10 +90,10 @@ You can also run the bundled compiler script standalone outside Antigravity:
 # Check auto-discovered TeX, SVG, PNG backends and OS light/dark theme
 python skills/feynman-diagram/scripts/render_feynman.py --doctor
 
-# Fast transparent pure-SVG drop-in mode for chat (auto-matches OS light/dark mode; no PDF/PNG written)
+# Fast transparent pure-SVG drop-in mode for chat (auto-matches OS light/dark mode, centered 380pt canvas; no PDF/PNG written)
 python skills/feynman-diagram/scripts/render_feynman.py examples/0nubb_majorana.tex --chat
 
-# Explicit pure-SVG export for a chosen theme
+# Explicit tightly-cropped pure-SVG export for a chosen theme (or customize --canvas-width)
 python skills/feynman-diagram/scripts/render_feynman.py examples/qcd_vertex.tex --svg-only --theme paper
 
 # Compile editable .tex to both paper & dark themes (.pdf, .svg, 300 DPI .png)
