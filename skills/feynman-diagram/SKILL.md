@@ -43,17 +43,17 @@ See [references/conventions.md](./references/conventions.md) and [references/tem
 
 Run [scripts/render_feynman.py](./scripts/render_feynman.py) (auto-discovers `lualatex`, `dvisvgm`, and optional PNG tools across Windows/macOS/Linux even outside `PATH`):
 
-- **Default in-chat mode (fast single-pass transparent pure SVG, OS theme auto-detected)**:
+- **Default in-chat mode (fast single-pass live light/dark adaptive transparent SVG)**:
   ```bash
   python "<skill_dir>/scripts/render_feynman.py" "<path/to/diagram.tex>" --chat --emit-standalone
   ```
-  `--chat` implies `--theme auto --svg-only --bg transparent --canvas-width 380 --quiet`: detects OS light/dark mode (`Windows AppsUseLightTheme`, `macOS AppleInterfaceStyle`, `Linux gsettings/KDE`, overridable via `FEYNMAN_THEME`), runs single-pass `lualatex --output-format=dvi` + `dvisvgm`, horizontally centers the diagram inside a comfortable `380pt` transparent canvas (overridable via `--canvas-width` or `FEYNMAN_CHAT_WIDTH`), writes **only** `<name>.svg` (plus `.tex`), and prints 2 minimal lines.
+  `--chat` implies `--theme adaptive --svg-only --bg transparent --canvas-width 380 --quiet`: runs single-pass `lualatex --output-format=dvi` + `dvisvgm`, centers the diagram inside a comfortable `380pt` transparent canvas (`--canvas-width` / `FEYNMAN_CHAT_WIDTH`), embeds CSS `@media (prefers-color-scheme: dark)` so the exact same `.svg` dynamically stays readable across daytime light mode and nighttime dark mode (and falls back to pure black in Inkscape/Illustrator), writes **only** `<name>.svg` (plus `.tex`), and prints 2 minimal lines.
 
-- **Explicit manuscript / multi-format export mode** (only when the user asks for `.pdf`, `.png`, both themes, or solid dark cards):
+- **Explicit manuscript / multi-format export mode** (only when the user asks for `.pdf`, `.png`, static light/dark themes, or solid dark cards):
   ```bash
   python "<skill_dir>/scripts/render_feynman.py" "<path/to/diagram.tex>" --theme both --dpi 300
   ```
-  Flags: `--doctor`, `--svg-only`, `--theme auto|paper|dark|both`, `--bg auto|solid|transparent`, `--tex-bin <path>`, `--cjk`, `--quiet`.
+  Flags: `--doctor`, `--svg-only`, `--theme adaptive|auto|paper|dark|both`, `--bg auto|solid|transparent`, `--canvas-width <pt>`, `--tex-bin <path>`, `--cjk`, `--quiet`.
   When PNG is generated (e.g. complex manuscript figures), inspect the `.png` via `read_file` before delivering.
 
 ### Step 4: Deliver (Token-Minimal by Default)

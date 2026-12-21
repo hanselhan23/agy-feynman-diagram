@@ -356,6 +356,39 @@ def pad_svg_canvas(svg_path: Path, min_width_pt: float) -> None:
     svg_path.write_text(txt, encoding="utf-8")
 
 
+ADAPTIVE_SVG_STYLE = """<style>
+  :root { color-scheme: light dark; }
+  #page1 { fill: #000000; }
+  @media (prefers-color-scheme: dark) {
+    #page1 { fill: #e6edf3; }
+    [stroke='#000'], [stroke='#000000'] { stroke: #e6edf3; }
+    [fill='#000'], [fill='#000000'] { fill: #e6edf3; }
+    [stroke='#333'], [stroke='#333333'] { stroke: #9ea7b3; }
+    [fill='#333'], [fill='#333333'] { fill: #9ea7b3; }
+    [fill='#ebebeb'] { fill: #21262d; }
+    [stroke='#8c8c8c'] { stroke: #6e7681; }
+    [fill='#8c8c8c'] { fill: #6e7681; }
+    [stroke='#fff'], [stroke='#ffffff'] { stroke: #0d1117; }
+    [fill='#fff'], [fill='#ffffff'] { fill: #0d1117; }
+  }
+</style>
+"""
+
+
+def inject_adaptive_svg_css(svg_path: Path) -> None:
+    """Inject prefers-color-scheme CSS into a paper-mode SVG for live light/dark switching."""
+    if not svg_path.exists():
+        return
+    txt = svg_path.read_text(encoding="utf-8")
+    if "prefers-color-scheme: dark" in txt:
+        return
+    if "<defs>" in txt:
+        txt = txt.replace("<defs>", ADAPTIVE_SVG_STYLE + "<defs>", 1)
+    else:
+        txt = re.sub(r"(<svg\b[^>]*>)", r"\1\n" + ADAPTIVE_SVG_STYLE, txt, count=1)
+    svg_path.write_text(txt, encoding="utf-8")
+
+
 def export_png(
     pdf_path: Path,
     png_out: Path,
@@ -655,6 +688,7 @@ def build_variant(
     dpi: int,
     bg_mode: str,
     canvas_width_pt: float,
+    adaptive_svg: bool,
     want_pdf: bool,
     want_svg: bool,
     want_png: bool,
@@ -663,7 +697,13 @@ def build_variant(
     assert theme in ("paper", "dark")
     suffix = "_dark" if (use_theme_suffix and theme == "dark") else ""
     job = f"{base_name}{suffix}"
-    result: dict = {"theme": theme, "job": job, "files": {}, "backends": {}, "warnings": []}
+    result: dict = {
+        "theme": "adaptive" if (adaptive_svg and theme == "paper") else theme,
+        "job": job,
+        "files": {},
+        "backends": {},
+        "warnings": [],
+    }
 
     with tempfile.TemporaryDirectory(prefix=f"feyn_{job}_") as tmp_str:
         tmp_dir = Path(tmp_str)
@@ -700,6 +740,8 @@ def build_variant(
                 out_svg = out_dir / f"{job}.svg"
                 shutil.copy2(svg_tmp, out_svg)
                 pad_svg_canvas(out_svg, canvas_width_pt)
+                if adaptive_svg and theme == "paper":
+                    inject_adaptive_svg_css(out_svg)
                 result["files"]["svg"] = str(out_svg)
                 result["backends"]["svg"] = backend
                 return result
@@ -757,6 +799,8 @@ def build_variant(
                 out_svg = out_dir / f"{job}.svg"
                 shutil.copy2(svg_tmp, out_svg)
                 pad_svg_canvas(out_svg, canvas_width_pt)
+                if adaptive_svg and theme == "paper":
+                    inject_adaptive_svg_css(out_svg)
                 result["files"]["svg"] = str(out_svg)
                 result["backends"]["svg"] = info
             else:
@@ -776,7 +820,7 @@ def main() -> int:
     parser.add_argument(
         "--chat",
         action="store_true",
-        help="Fast pure-SVG drop-in mode for chat (implies --theme auto --svg-only --bg transparent --canvas-width 380 --quiet)",
+        help="Fast adaptive pure-SVG drop-in mode for chat (implies --theme adaptive --svg-only --bg transparent --canvas-width 380 --quiet)",
     )
     parser.add_argument(
         "--svg-only",
@@ -794,9 +838,9 @@ def main() -> int:
     parser.add_argument("--name", help="Output base filename (defaults to input stem)")
     parser.add_argument(
         "--theme",
-        choices=["auto", "paper", "dark", "both"],
-        default="auto",
-        help="Color theme: auto (match OS light/dark), paper, dark, or both (default: auto)",
+        choices=["adaptive", "auto", "paper", "dark", "both"],
+        default=None,
+        help="Color theme: adaptive (single SVG live light/dark CSS), auto (static OS match), paper, dark, or both",
     )
     parser.add_argument(
         "--bg",
@@ -831,6 +875,8 @@ def main() -> int:
 
     if args.chat:
         args.svg_only = True
+        if args.theme is None:
+            args.theme = "adaptive"
         if args.bg == "auto":
             args.bg = "transparent"
         if args.canvas_width is None:
@@ -840,6 +886,9 @@ def main() -> int:
             except ValueError:
                 args.canvas_width = 380.0
         args.quiet = True
+
+    if args.theme is None:
+        args.theme = "auto"
 
     canvas_width_pt = float(args.canvas_width) if args.canvas_width is not None else 0.0
 
@@ -892,7 +941,13 @@ def main() -> int:
             saved_tex = input_path
 
     theme_reason = ""
-    if args.theme == "auto":
+    adaptive_svg = False
+    if args.theme == "adaptive":
+        themes = ["paper"]
+        adaptive_svg = True
+        use_suffix = False
+        theme_reason = "single-file CSS prefers-color-scheme light/dark SVG"
+    elif args.theme == "auto":
         resolved_theme, theme_reason = detect_system_theme()
         themes = [resolved_theme]
         use_suffix = False
@@ -931,6 +986,7 @@ def main() -> int:
                 dpi=args.dpi,
                 bg_mode=args.bg,
                 canvas_width_pt=canvas_width_pt,
+                adaptive_svg=adaptive_svg,
                 want_pdf=not args.no_pdf,
                 want_svg=not args.no_svg,
                 want_png=not args.no_png,
